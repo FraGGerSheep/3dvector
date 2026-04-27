@@ -99,6 +99,7 @@ export class FluidSolver {
     this.turbulenceTime = 0;
     this.jacobiIters = 15;
     this.cooling = 0.995;        // temperature decay per step
+    this.entrainStrength = 0;    // inward pull to form narrow stem
   }
 
   step() {
@@ -148,7 +149,13 @@ export class FluidSolver {
     // 5. Cool temperature
     for (let i = 0; i < N*N*N; i++) {
       g.temp[i] *= this.cooling;
-      // No density dissipation — let advection+boundaries handle mass loss naturally
+    }
+
+    // 6. Open top: let gas flow out instead of being killed at the ceiling
+    for (let k = 0; k < N; k++)
+    for (let i = 0; i < N; i++) {
+      g.density[g.idx(i, N-1, k)] = g.density[g.idx(i, N-2, k)] * 0.90;
+      g.temp[g.idx(i, N-1, k)]    = g.temp[g.idx(i, N-2, k)]    * 0.90;
     }
   }
 
@@ -188,6 +195,16 @@ export class FluidSolver {
         vx[idx] += vPol_r * nx * dt;
         vy[idx] += vPol_y * dt;
         vz[idx] += vPol_r * nz * dt;
+      }
+
+      // --- Entrainment: inward pull at low altitude → narrow stem ---
+      if (this.entrainStrength > 0 && j < N * 0.50) {
+        const edx = i - cx, edz = k - cz;
+        const er = Math.sqrt(edx * edx + edz * edz) + 0.001;
+        const altFrac = j / (N * 0.50);
+        const inward = this.entrainStrength * Math.max(0, 1 - altFrac);
+        vx[idx] -= (edx / er) * inward * dt;
+        vz[idx] -= (edz / er) * inward * dt;
       }
 
       // --- Curl-Noise Turbulence (Kolmogorov micro-scale) ---
