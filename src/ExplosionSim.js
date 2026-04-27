@@ -15,10 +15,10 @@ export class ExplosionSim {
   constructor(scene) {
     this.scene = scene;
     this.time = 0;
-    this.N = 48;
+    this.N = 64;
     this.solver = new FluidSolver(this.N);
     this.detonated = false;
-    this.simStepsPerFrame = 3;
+    this.simStepsPerFrame = 2;
     this.globalTemp = 1.0; // overall temperature for coloring
 
     this._createExplosionMesh();
@@ -64,23 +64,27 @@ export class ExplosionSim {
           float h = clamp(vWorldPos.y / 38.0, 0.0, 1.0);
           float t = clamp(uGlobalTemp * (0.5 + 0.5 * h), 0.0, 1.0);
 
-          vec3 c;
-          if (t > 0.8) {
-            float f = (t - 0.8) / 0.2;
-            c = mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 1.0, 0.92), f);
-          } else if (t > 0.45) {
-            float f = (t - 0.45) / 0.35;
-            c = mix(vec3(0.85, 0.28, 0.05), vec3(1.0, 0.75, 0.2), f);
-          } else if (t > 0.15) {
-            float f = (t - 0.15) / 0.3;
-            c = mix(vec3(0.2, 0.16, 0.13), vec3(0.65, 0.22, 0.05), f);
-          } else {
-            float f = t / 0.15;
-            c = mix(vec3(0.12, 0.10, 0.09), vec3(0.2, 0.16, 0.13), f);
-          }
+          // Smooth color transitions
+          vec3 cCool = vec3(0.12, 0.10, 0.09);
+          vec3 cSmoke = vec3(0.2, 0.16, 0.13);
+          vec3 cDarkFire = vec3(0.65, 0.22, 0.05);
+          vec3 cFire = vec3(0.85, 0.28, 0.05);
+          vec3 cYellow = vec3(1.0, 0.75, 0.2);
+          vec3 cWhite = vec3(1.0, 1.0, 0.92);
+
+          vec3 c = mix(cCool, cSmoke, smoothstep(0.0, 0.15, t));
+          c = mix(c, cDarkFire, smoothstep(0.15, 0.3, t));
+          c = mix(c, cFire, smoothstep(0.3, 0.45, t));
+          c = mix(c, cYellow, smoothstep(0.45, 0.8, t));
+          c = mix(c, cWhite, smoothstep(0.8, 1.0, t));
 
           float emissive = smoothstep(0.4, 1.0, t) * 0.5;
           vec3 color = c * (0.3 + 0.7 * stepped) + c * emissive;
+
+          // Fresnel Rim Light
+          float rim = pow(1.0 - max(0.0, dot(norm, normalize(-vWorldPos))), 3.0);
+          color += vec3(0.15, 0.12, 0.08) * rim;
+
           gl_FragColor = vec4(color, 1.0);
         }
       `,
@@ -140,6 +144,7 @@ export class ExplosionSim {
     this.shockwave.rotation.x = -Math.PI / 2;
     this.shockwave.position.y = 0.05;
     this.shockwave.visible = false;
+    this.shockwave.layers.set(1);
     this.scene.add(this.shockwave);
   }
 
@@ -173,14 +178,18 @@ export class ExplosionSim {
       s.injectSphere(N / 2, N * 0.07, N / 2, N * 0.05, strength, strength * 0.4);
     }
 
-    // Physics parameters — lower buoyancy so gas rises steadily, not rockets
-    s.buoyancyAlpha = 2 + 3 * clamp01(remap(t, 0, 2));
+    // Nachlauf-Stem (Mushroom stem injection)
+    if (t > 1.0 && t < 4.0) {
+      const stemStrength = (1 - remap(t, 1.0, 4.0)) * 5;
+      s.injectSphere(N / 2, N * 0.05, N / 2, N * 0.04, stemStrength, stemStrength * 0.6);
+    }
 
-    // Vortex ring starts later and forms much higher → wide mushroom cap
-    const vp = remap(t, 1.5, 7.0);
-    s.vortexStrength = easeOutCubic(vp) * 5.5;
-    s.vortexCenter = N * (0.52 + easeOutCubic(vp) * 0.22); // 52% → 74% height
-    s.vortexRadius = N * (0.10 + easeOutCubic(vp) * 0.22); // grows from narrow to wide cap
+    // Physics parameters
+    s.buoyancyAlpha = 6 + 6 * clamp01(remap(t, 0, 2));
+
+    const vp = remap(t, 2.0, 6.0);
+    s.vortexStrength = easeOutCubic(vp) * 8.0;
+    s.vortexRadius = N * (0.1 + easeOutCubic(vp) * 0.15);
 
     // Entrainment: inward pull creates narrow stem below the cap
     s.entrainStrength = t > 1.0 ? Math.min(3.0, (t - 1.0) * 1.2) : 0;
@@ -200,7 +209,6 @@ export class ExplosionSim {
 
     // Zero the field (don't use mc.reset() — it also clears palette)
     mc.field.fill(0);
-    mc.normal_cache.fill(0);
 
     // Three.js MC: field < isolation → inside surface
     // Density values are small (~0.01-0.1 range)
