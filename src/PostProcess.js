@@ -145,9 +145,11 @@ export class PostProcess {
     r.render(scene, camera);
 
     // Pass 2: Normals (override all materials)
+    // Hide layer 1 (e.g. shockwave) so it doesn't get edges or depth
+    camera.layers.disable(1);
     scene.overrideMaterial = this.normalOverride;
     r.setRenderTarget(this.normalTarget);
-    r.setClearColor(new THREE.Color(0.5, 0.5, 1.0)); // default normal = up
+    r.setClearColor(new THREE.Color(0, 0, 0)); // Black to avoid washed out background
     r.clear();
     r.render(scene, camera);
     scene.overrideMaterial = null;
@@ -155,10 +157,11 @@ export class PostProcess {
     // Pass 3: Depth
     scene.overrideMaterial = this.depthOverride;
     r.setRenderTarget(this.depthTarget);
-    r.setClearColor(new THREE.Color(1, 1, 1)); // far = white
+    r.setClearColor(new THREE.Color(0, 0, 0)); // Black to avoid washed out background
     r.clear();
     r.render(scene, camera);
     scene.overrideMaterial = null;
+    camera.layers.enable(1);
 
     // Pass 4: Sobel edge detection
     this.sobelMat.uniforms.uColor.value = this.colorTarget.texture;

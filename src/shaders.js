@@ -140,6 +140,12 @@ void main() {
   normalEdge = smoothstep(0.3, 0.8, normalEdge);
 
   float edge = max(depthEdge, normalEdge);
+
+  // If depth is basically 0 or very far, ignore edges to avoid background artifacts
+  if (dC < 0.001 || dC > 0.999) {
+    edge = 0.0;
+  }
+
   vec3 result = mix(color.rgb, uOutlineColor, edge);
   gl_FragColor = vec4(result, 1.0);
 }`;

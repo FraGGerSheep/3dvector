@@ -85,7 +85,7 @@ export class FluidGrid {
 
 // ---- Navier-Stokes Solver ----
 export class FluidSolver {
-  constructor(N = 48) {
+  constructor(N = 64) {
     this.N = N;
     this.grid = new FluidGrid(N);
     this.h = 1.0 / N;           // cell size
@@ -97,12 +97,32 @@ export class FluidSolver {
     this.vortexRadius = N * 0.25; // major radius of torus
     this.turbulenceStrength = 0.0;
     this.turbulenceTime = 0;
-    this.jacobiIters = 20;
+    this.jacobiIters = 15;
     this.cooling = 0.995;        // temperature decay per step
   }
 
   step() {
     const g = this.grid, N = this.N;
+
+    // Compute density center of mass (Y axis) to dynamically move vortexCenter
+    let massY = 0, totalMass = 0;
+    for (let k = 1; k < N-1; k++) {
+      for (let j = 1; j < N-1; j++) {
+        for (let i = 1; i < N-1; i++) {
+          const d = g.density[g.idx(i, j, k)];
+          if (d > 0.1) {
+            massY += j * d;
+            totalMass += d;
+          }
+        }
+      }
+    }
+    if (totalMass > 0) {
+      // Smoothly track center of mass
+      const targetCenter = massY / totalMass;
+      this.vortexCenter = this.vortexCenter * 0.95 + targetCenter * 0.05;
+    }
+
     // Swap buffers
     [g.vx, g.vx0] = [g.vx0, g.vx];
     [g.vy, g.vy0] = [g.vy0, g.vy];
@@ -122,8 +142,8 @@ export class FluidSolver {
     this._project();
 
     // 4. Advect scalar fields through corrected velocity
-    this._advect(g.density, g.density0, g.vx, g.vy, g.vz);
-    this._advect(g.temp, g.temp0, g.vx, g.vy, g.vz);
+    this._advect(g.density, g.density0, g.vx, g.vy, g.vz, true);
+    this._advect(g.temp, g.temp0, g.vx, g.vy, g.vz, true);
 
     // 5. Cool temperature
     for (let i = 0; i < N*N*N; i++) {
@@ -156,7 +176,7 @@ export class FluidSolver {
         // Distance from torus spine
         const dr = r - this.vortexRadius;
         const dist = Math.sqrt(dr * dr + dy * dy) + 0.001;
-        const sigma = N * 0.12;
+        const sigma = N * 0.2;
         const falloff = Math.exp(-dist * dist / (2 * sigma * sigma));
         // Poloidal angle in the cross-section
         const phi = Math.atan2(dy, dr);
@@ -191,9 +211,9 @@ export class FluidSolver {
   }
 
   // ---- Semi-Lagrangian Advection ----
-  _advect(dst, src, velX, velY, velZ) {
+  _advect(dst, src, velX, velY, velZ, isScalar = false) {
     const g = this.grid, N = this.N, dt = this.dt;
-    const dtN = dt * N * 0.5; // reduced multiplier for cohesion
+    const dtN = dt * N * 0.8; // reduced multiplier for cohesion
     for (let k = 1; k < N-1; k++)
     for (let j = 1; j < N-1; j++)
     for (let i = 1; i < N-1; i++) {
@@ -203,7 +223,11 @@ export class FluidSolver {
       const z = k - dtN * velZ[idx];
       dst[idx] = g.sample(src, x, y, z);
     }
-    this._setBoundary(dst);
+    if (isScalar) {
+      this._setBoundaryScalar(dst);
+    } else {
+      this._setBoundaryVel(dst);
+    }
   }
 
   // ---- Pressure Projection (Jacobi) ----
@@ -238,7 +262,7 @@ export class FluidSolver {
           + p[g.idx(i,j,k-1)] + p[g.idx(i,j,k+1)]
         ) / 6;
       }
-      this._setBoundary(p);
+      this._setBoundaryVel(p);
     }
 
     // Subtract pressure gradient from velocity
@@ -252,8 +276,8 @@ export class FluidSolver {
     }
   }
 
-  // ---- Boundary: zero at edges ----
-  _setBoundary(f) {
+  // ---- Boundary: zero at edges (Velocity/Pressure) ----
+  _setBoundaryVel(f) {
     const N = this.N;
     for (let k = 0; k < N; k++)
     for (let j = 0; j < N; j++) {
@@ -272,6 +296,29 @@ export class FluidSolver {
     }
   }
 
+  // ---- Boundary: Neumann / Copy from neighbors (Density/Temp) ----
+  _setBoundaryScalar(f) {
+    const N = this.N;
+    for (let k = 0; k < N; k++)
+    for (let j = 0; j < N; j++) {
+      const g = this.grid;
+      f[g.idx(0,j,k)] = f[g.idx(1,j,k)];
+      f[g.idx(N-1,j,k)] = f[g.idx(N-2,j,k)];
+    }
+    for (let k = 0; k < N; k++)
+    for (let i = 0; i < N; i++) {
+      const g = this.grid;
+      f[g.idx(i,0,k)] = f[g.idx(i,1,k)];
+      f[g.idx(i,N-1,k)] = f[g.idx(i,N-2,k)];
+    }
+    for (let j = 0; j < N; j++)
+    for (let i = 0; i < N; i++) {
+      const g = this.grid;
+      f[g.idx(i,j,0)] = f[g.idx(i,j,1)];
+      f[g.idx(i,j,N-1)] = f[g.idx(i,j,N-2)];
+    }
+  }
+
   // ---- Inject energy (called by timeline) ----
   injectSphere(cx, cy, cz, radius, densityVal, tempVal) {
     const g = this.grid, N = this.N;
@@ -286,7 +333,7 @@ export class FluidSolver {
         g.density[idx] += densityVal * falloff;
         g.temp[idx] += tempVal * falloff;
         // Initial upward velocity
-        g.vy[idx] += 3.0 * falloff;
+        g.vy[idx] += 6.0 * falloff;
       }
     }
   }
