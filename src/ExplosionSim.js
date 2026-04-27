@@ -60,8 +60,8 @@ export class ExplosionSim {
           // 3-step cel-shading quantization
           float stepped = floor(NdotL * 3.0 + 0.5) / 3.0;
 
-          // Height-based + global temperature color ramp
-          float h = clamp(vWorldPos.y / 12.0, 0.0, 1.0);
+          // Height-based + global temperature color ramp (world Y 0..40)
+          float h = clamp(vWorldPos.y / 38.0, 0.0, 1.0);
           float t = clamp(uGlobalTemp * (0.5 + 0.5 * h), 0.0, 1.0);
 
           vec3 c;
@@ -92,9 +92,10 @@ export class ExplosionSim {
     });
 
     this.mc = new MarchingCubes(this.N, this.celMat, false, false, 200000);
-    this.mc.isolation = 0.12;
-    this.mc.scale.set(12, 12, 12);
-    this.mc.position.set(0, 0, 0);
+    this.mc.isolation = 0.14;
+    // Non-square: 16 wide × 40 tall — world Y goes 0 → 40 (grid bottom = ground)
+    this.mc.scale.set(8, 20, 8);
+    this.mc.position.set(0, 20, 0);
     this.scene.add(this.mc);
   }
 
@@ -160,31 +161,35 @@ export class ExplosionSim {
   _updateTimeline(t) {
     const s = this.solver, N = this.N;
 
-    // Detonation — inject massive initial energy
+    // Detonation — narrow initial fireball near ground
     if (!this.detonated && t > 0.05) {
       this.detonated = true;
-      s.injectSphere(N / 2, N * 0.12, N / 2, N * 0.15, 80, 50);
+      s.injectSphere(N / 2, N * 0.08, N / 2, N * 0.09, 80, 40);
     }
 
-    // Sustained fireball energy
-    if (t > 0.1 && t < 3.0) {
-      const strength = (1 - remap(t, 0.1, 3.0)) * 20;
-      s.injectSphere(N / 2, N * 0.12, N / 2, N * 0.08, strength, strength * 0.5);
+    // Sustained narrow stem injection at base
+    if (t > 0.1 && t < 4.5) {
+      const strength = (1 - remap(t, 0.1, 4.5)) * 22;
+      s.injectSphere(N / 2, N * 0.07, N / 2, N * 0.05, strength, strength * 0.4);
     }
 
-    // Physics parameters
-    s.buoyancyAlpha = 4 + 6 * clamp01(remap(t, 0, 2));
+    // Physics parameters — lower buoyancy so gas rises steadily, not rockets
+    s.buoyancyAlpha = 2 + 3 * clamp01(remap(t, 0, 2));
 
-    const vp = remap(t, 2.0, 6.0);
-    s.vortexStrength = easeOutCubic(vp) * 3.0;
-    s.vortexCenter = N * (0.3 + easeOutCubic(vp) * 0.35);
-    s.vortexRadius = N * (0.1 + easeOutCubic(vp) * 0.15);
+    // Vortex ring starts later and forms much higher → wide mushroom cap
+    const vp = remap(t, 1.5, 7.0);
+    s.vortexStrength = easeOutCubic(vp) * 5.5;
+    s.vortexCenter = N * (0.52 + easeOutCubic(vp) * 0.22); // 52% → 74% height
+    s.vortexRadius = N * (0.10 + easeOutCubic(vp) * 0.22); // grows from narrow to wide cap
 
-    s.turbulenceStrength = 1.0 + 2.0 * clamp01(remap(t, 0.5, 3.0));
+    // Entrainment: inward pull creates narrow stem below the cap
+    s.entrainStrength = t > 1.0 ? Math.min(3.0, (t - 1.0) * 1.2) : 0;
+
+    s.turbulenceStrength = 0.8 + 1.5 * clamp01(remap(t, 0.5, 3.0));
     s.cooling = 0.998 - remap(t, 5, 20) * 0.008;
 
     // Global temperature for coloring
-    this.globalTemp = 1.0 - remap(t, 1.0, 12.0) * 0.85;
+    this.globalTemp = 1.0 - remap(t, 1.0, 14.0) * 0.86;
     this.celMat.uniforms.uGlobalTemp.value = this.globalTemp;
   }
 

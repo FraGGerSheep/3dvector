@@ -15,12 +15,12 @@ renderer.setClearColor(0x0a0a0f);
 
 // ---- Scene ----
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x0a0a0f, 0.005);
+scene.fog = new THREE.FogExp2(0x0a0a0f, 0.003);
 
 // ---- Camera ----
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 500);
-camera.position.set(18, 8, 24);
-camera.lookAt(0, 5, 0);
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 600);
+camera.position.set(22, 10, 32);
+camera.lookAt(0, 10, 0);
 
 // ---- Post-processing (Sobel outlines + bloom) ----
 let postProcess = null;
@@ -44,8 +44,8 @@ restartBtn.addEventListener('click', () => explosion.reset());
 const clock = new THREE.Clock();
 let frameCount = 0, fpsTime = 0;
 
-const camBase = new THREE.Vector3(18, 8, 24);
-const camLook = new THREE.Vector3(0, 5, 0);
+const camBase = new THREE.Vector3(22, 10, 32);
+const camLook = new THREE.Vector3(0, 10, 0);
 
 // ---- Flash overlay (DOM-based for compatibility) ----
 const flashEl = document.createElement('div');
@@ -58,12 +58,12 @@ function animate() {
   explosion.update(dt);
   const t = explosion.time;
 
-  // Camera: slow pull-back + rise with the cloud
-  const pull = 1 + Math.min(t * 0.012, 0.2);
+  // Camera: slow pull-back + rise tracking the mushroom cloud
+  const pull = 1 + Math.min(t * 0.010, 0.18);
   camera.position.x = camBase.x * pull;
-  camera.position.y = camBase.y + Math.min(t * 0.25, 4);
+  camera.position.y = camBase.y + Math.min(t * 0.30, 8);
   camera.position.z = camBase.z * pull;
-  camLook.y = 5 + Math.min(t * 0.35, 5);
+  camLook.y = 10 + Math.min(t * 0.90, 18); // follows cap to world-y ≈ 28
   camera.lookAt(camLook);
 
   // Flash overlay
